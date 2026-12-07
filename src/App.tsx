@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Activity, AudioLines, Mic, MicOff, Minus, Music2, Plus, RotateCcw, Settings2, Volume2, Waves } from 'lucide-react'
+import { Activity, AudioLines, Mic, MicOff, Minus, Music2, Plus, RotateCcw, Settings2, Volume2, Waves, Play, CircleStop } from 'lucide-react'
 import { detectPitch } from './tuner'
 import { equalTemperamentFrequency, justFrequency, noteName, toneEngine } from './audio'
 

@@ -1,0 +1,345 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Activity, AudioLines, Mic, MicOff, Minus, Music2, Plus, RotateCcw, Settings2, Volume2, Waves } from 'lucide-react'
+import { detectPitch } from './tuner'
+import { equalTemperamentFrequency, justFrequency, noteName, toneEngine } from './audio'
+
+type Tuning = 'equal' | 'just'
+const START_MIDI = 48
+const KEY_COUNT = 25
+
+
+function TunerPanel({ a4 }: { a4: number }) {
+  const [active, setActive] = useState(false)
+  const [frequency, setFrequency] = useState<number | null>(null)
+  const [clarity, setClarity] = useState(0)
+  const [error, setError] = useState('')
+  const streamRef = useRef<MediaStream | null>(null)
+  const contextRef = useRef<AudioContext | null>(null)
+  const analyserRef = useRef<AnalyserNode | null>(null)
+  const bufferRef = useRef<Float32Array | null>(null)
+  const frameRef = useRef<number | null>(null)
+
+  const stop = () => {
+    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current)
+    frameRef.current = null
+    streamRef.current?.getTracks().forEach(track => track.stop())
+    streamRef.current = null
+    if (contextRef.current && contextRef.current.state !== 'closed') void contextRef.current.close()
+    contextRef.current = null
+    analyserRef.current = null
+    bufferRef.current = null
+    setActive(false); setFrequency(null); setClarity(0)
+  }
+
+  const start = async () => {
+    setError('')
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('マイク入力を利用できません。HTTPS接続のSafariまたは対応ブラウザをご利用ください。')
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
+      streamRef.current = stream
+      const context = new AudioContext()
+      contextRef.current = context
+      await context.resume()
+      const source = context.createMediaStreamSource(stream)
+      const analyser = context.createAnalyser()
+      analyser.fftSize = 8192
+      analyser.smoothingTimeConstant = 0
+      source.connect(analyser)
+      analyserRef.current = analyser
+      bufferRef.current = new Float32Array(analyser.fftSize)
+      setActive(true)
+      let frameCount = 0
+      const update = () => {
+        const node = analyserRef.current, buffer = bufferRef.current
+        if (!node || !buffer) return
+        // 20 analyses/second are sufficient for a tuner and reduce mobile CPU use.
+        if (frameCount++ % 3 === 0) {
+          node.getFloatTimeDomainData(buffer)
+          const result = detectPitch(buffer, context.sampleRate)
+          setFrequency(result?.frequency ?? null)
+          setClarity(result?.clarity ?? 0)
+        }
+        frameRef.current = requestAnimationFrame(update)
+      }
+      update()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'マイクを開始できませんでした。')
+      stop()
+    }
+  }
+
+  useEffect(() => () => {
+    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current)
+    streamRef.current?.getTracks().forEach(track => track.stop())
+    if (contextRef.current && contextRef.current.state !== 'closed') void contextRef.current.close()
+  }, [])
+
+  const midi = frequency === null ? null : Math.round(69 + 12 * Math.log2(frequency / a4))
+  const target = midi === null ? null : a4 * Math.pow(2, (midi - 69) / 12)
+  const cents = frequency === null || target === null ? null : 1200 * Math.log2(frequency / target)
+  const needle = cents === null ? 0 : Math.max(-50, Math.min(50, cents))
+  return <section className="tuner-layout">
+    <div className="panel tuner-main">
+      <span className="eyebrow">CHROMATIC TUNER</span><h2>クロマチック・チューナー</h2>
+      <p className="keyboard-help">マイク入力から単音の基本周波数をリアルタイム検出します。</p>
+      <div className="tuner-note"><span className="eyebrow">DETECTED NOTE</span><strong>{midi === null ? '--' : noteName(midi)}</strong>
+        <span className="tuner-hz">{frequency === null ? '---.-' : frequency.toFixed(1)} <small>Hz</small></span>
+        <span className={cents === null ? 'tuner-cents idle' : Math.abs(cents) < 5 ? 'tuner-cents in-tune' : 'tuner-cents'}>{cents === null ? '音を待っています' : `${cents > 0 ? '+' : ''}${cents.toFixed(1)} cent`}</span>
+      </div>
+      <div className="meter-wrap"><div className="meter-labels"><span>♭ FLAT</span><span>IN TUNE</span><span>SHARP ♯</span></div>
+        <div className="meter"><div className="meter-center"/><div className="meter-needle" style={{left: `${50 + needle}%`}}/></div>
+        <div className="meter-scale"><span>-50</span><span>-25</span><span>0</span><span>+25</span><span>+50</span></div>
+      </div>
+      <button className={active ? 'start-button stop' : 'start-button'} onClick={() => active ? stop() : void start()}>{active ? <><MicOff size={19}/> マイク停止</> : <><Mic size={19}/> マイクを開始</>}</button>
+      {error && <p className="tuner-error">{error}</p>}
+      <p className="hint center">基準ピッチ A4 = {a4.toFixed(1)} Hz · 音声は端末内で解析し、録音・送信しません。</p>
+    </div>
+    <div className="panel tuner-info"><span className="eyebrow">SIGNAL MONITOR</span><h2>入力状態</h2>
+      <div className="signal-status"><span className={active ? 'signal-dot on' : 'signal-dot'}/><strong>{active ? 'マイク入力中' : '停止中'}</strong></div>
+      <div className="signal-row"><span>検出周波数</span><strong>{frequency === null ? '---' : `${frequency.toFixed(2)} Hz`}</strong></div>
+      <div className="signal-row"><span>検出確度</span><strong>{frequency === null ? '---' : `${Math.round(clarity * 100)}%`}</strong></div>
+      <div className="signal-row"><span>基準ピッチ</span><strong>{a4.toFixed(1)} Hz</strong></div>
+      <div className="signal-row"><span>目標精度</span><strong>±5 cent</strong></div>
+      <div className="tuner-tip"><strong>測定のコツ</strong><p>静かな場所で楽器を単音で伸ばしてください。和音・雑音・強い倍音を含む入力では誤検出する場合があります。</p></div>
+    </div>
+  </section>
+}
+
+function BeatPanel() {
+  const [baseHz, setBaseHz] = useState(440)
+  const [difference, setDifference] = useState(2)
+  const [active, setActive] = useState(false)
+  const [pulse, setPulse] = useState(0.5)
+  const contextRef = useRef<AudioContext | null>(null)
+  const oscillatorsRef = useRef<OscillatorNode[]>([])
+  const frameRef = useRef<number | null>(null)
+  const startedAtRef = useRef(0)
+  const differenceRef = useRef(difference)
+  differenceRef.current = difference
+
+  const stop = () => {
+    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current)
+    frameRef.current = null
+    oscillatorsRef.current.forEach(osc => { try { osc.stop() } catch { /* already stopped */ } })
+    oscillatorsRef.current = []
+    if (contextRef.current && contextRef.current.state !== 'closed') void contextRef.current.close()
+    contextRef.current = null
+    setActive(false)
+    setPulse(0.5)
+  }
+
+  const start = async () => {
+    try {
+      const ctx = new AudioContext()
+      contextRef.current = ctx
+      await ctx.resume()
+      const master = ctx.createGain()
+      master.gain.value = 0.18
+      master.connect(ctx.destination)
+      const oscillators = [baseHz, baseHz + difference].map(freq => {
+        const osc = ctx.createOscillator()
+        const gain = ctx.createGain()
+        osc.type = 'sine'
+        osc.frequency.value = freq
+        gain.gain.value = 0.5
+        osc.connect(gain); gain.connect(master); osc.start()
+        return osc
+      })
+      oscillatorsRef.current = oscillators
+      startedAtRef.current = performance.now()
+      setActive(true)
+      const animate = (now: number) => {
+        const elapsed = (now - startedAtRef.current) / 1000
+        setPulse(Math.abs(Math.cos(Math.PI * differenceRef.current * elapsed)))
+        frameRef.current = requestAnimationFrame(animate)
+      }
+      frameRef.current = requestAnimationFrame(animate)
+    } catch { stop() }
+  }
+
+  useEffect(() => {
+    if (!active || !contextRef.current) return
+    const now = contextRef.current.currentTime
+    oscillatorsRef.current[0]?.frequency.setTargetAtTime(baseHz, now, 0.02)
+    oscillatorsRef.current[1]?.frequency.setTargetAtTime(baseHz + difference, now, 0.02)
+  }, [baseHz, difference, active])
+
+  useEffect(() => () => {
+    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current)
+    oscillatorsRef.current.forEach(osc => { try { osc.stop() } catch { /* already stopped */ } })
+    if (contextRef.current && contextRef.current.state !== 'closed') void contextRef.current.close()
+  }, [])
+
+  return <section className="beat-study-layout">
+    <div className="panel beat-study-main">
+      <span className="eyebrow">BEAT / INTERFERENCE LAB</span><h2>うなり・ビートの可視化</h2>
+      <p className="keyboard-help">わずかに異なる2つの音を同時に鳴らし、音量が周期的に変化する現象を確認します。</p>
+      <div className="beat-rate"><strong>{difference.toFixed(1)}</strong><span>回 / 秒</span><small>理論上のうなり回数</small></div>
+      <div className="pulse-visual" aria-label={`音量変化 ${Math.round(pulse * 100)} パーセント`}>
+        <div className="pulse-ring" style={{ transform: `scale(${0.72 + pulse * 0.28})`, opacity: 0.25 + pulse * 0.75 }} />
+        <div className="pulse-core" style={{ transform: `scale(${0.55 + pulse * 0.45})`, opacity: 0.35 + pulse * 0.65 }} />
+      </div>
+      <div className="pulse-caption"><span>音量変化のイメージ</span><strong>{active ? (pulse > 0.85 ? '大きい' : pulse < 0.15 ? '小さい' : '変化中') : '停止中'}</strong></div>
+      <button className={active ? 'start-button stop' : 'start-button'} onClick={() => active ? stop() : void start()}>{active ? '再生を停止' : '2つの音を再生'}</button>
+      <p className="hint center">音声はブラウザ内で生成します。音量は控えめに設定しています。</p>
+    </div>
+    <div className="panel beat-study-settings">
+      <span className="eyebrow">TONE GENERATOR</span><h2>音の設定</h2>
+      <div className="control-block">
+        <div className="label-row"><label>音 A の周波数</label><strong>{baseHz.toFixed(1)} Hz</strong></div>
+        <input aria-label="音Aの周波数" type="range" min="400" max="480" step="0.5" value={baseHz} onChange={e => setBaseHz(Number(e.target.value))}/>
+        <div className="range-labels"><span>400 Hz</span><span>480 Hz</span></div>
+      </div>
+      <div className="control-block">
+        <div className="label-row"><label>音 B との差</label><strong>+{difference.toFixed(1)} Hz</strong></div>
+        <input aria-label="2音の周波数差" type="range" min="0" max="10" step="0.1" value={difference} onChange={e => setDifference(Number(e.target.value))}/>
+        <div className="range-labels"><span>同じ高さ</span><span>+10 Hz</span></div>
+      </div>
+      <div className="tone-comparison">
+        <div><span>音 A</span><strong>{baseHz.toFixed(1)} <small>Hz</small></strong></div>
+        <div><span>音 B</span><strong>{(baseHz + difference).toFixed(1)} <small>Hz</small></strong></div>
+      </div>
+      <div className="tuner-tip"><strong>聴き方の目安</strong><p>差が小さいほど、ゆっくりしたうなりになります。2つの周波数が一致すると、理論上うなりは発生しません。実際の楽器では音色や倍音、部屋の響きによって聞こえ方が変わります。</p></div>
+    </div>
+  </section>
+}
+
+function App() {
+  const [tuning, setTuning] = useState<Tuning>('equal')
+  const [a4, setA4] = useState(440)
+  const [transpose, setTranspose] = useState(0)
+  const [tonic, setTonic] = useState(60)
+  const [volume, setVolume] = useState(72)
+  const [bpm, setBpm] = useState(100)
+  const [beats, setBeats] = useState(4)
+  const [running, setRunning] = useState(false)
+  const [beat, setBeat] = useState(0)
+  const [tab, setTab] = useState<'keyboard' | 'metronome' | 'tuner' | 'beat'>('keyboard')
+  const timer = useRef<number | null>(null)
+  const currentBeat = useRef(0)
+
+  const keys = useMemo(() => Array.from({ length: KEY_COUNT }, (_, i) => START_MIDI + i), [])
+  const frequency = (midi: number) => tuning === 'equal'
+    ? equalTemperamentFrequency(midi + transpose, a4)
+    : justFrequency(midi + transpose, a4, tonic)
+
+  useEffect(() => { toneEngine.setVolume(volume / 100) }, [volume])
+  useEffect(() => () => {
+    if (timer.current !== null) window.clearInterval(timer.current)
+  }, [])
+
+  const stopMetronome = () => {
+    if (timer.current !== null) window.clearInterval(timer.current)
+    timer.current = null
+    setRunning(false)
+    setBeat(0)
+    currentBeat.current = 0
+  }
+
+  const startMetronome = async () => {
+    if (running) { stopMetronome(); return }
+    await toneEngine.ready()
+    currentBeat.current = 0
+    const tick = () => {
+      const index = currentBeat.current % beats
+      setBeat(index + 1)
+      void toneEngine.click(index === 0)
+      currentBeat.current += 1
+    }
+    tick()
+    timer.current = window.setInterval(tick, 60000 / bpm)
+    setRunning(true)
+  }
+
+  const blackKey = (midi: number) => [1, 3, 6, 8, 10].includes(midi % 12)
+  const keyLabel = (midi: number) => noteName(midi + transpose).replace(/[0-9]/g, '')
+  const playKey = (midi: number) => void toneEngine.start(midi, frequency(midi))
+  const stopKey = (midi: number) => toneEngine.stop(midi)
+
+  return (
+    <main className="app-shell">
+      <header className="topbar">
+        <div className="brand"><div className="brand-mark"><AudioLines size={22}/></div><div><strong>HARMONY PRACTICE</strong><span>合奏練習アシスタント · BETA</span></div></div>
+        <div className="status"><span className="status-dot"/> AUDIO ENGINE READY</div>
+      </header>
+
+      <section className="hero">
+        <div>
+          <p className="eyebrow">PRACTICE CONSOLE</p>
+          <h1>音を合わせる。<em>響きを整える。</em></h1>
+          <p className="subtitle">鍵盤・音程・テンポをひとつの画面でコントロール。</p>
+        </div>
+        <div className="hero-meta"><span>基準音 A4</span><strong>{a4.toFixed(1)} <small>Hz</small></strong></div>
+      </section>
+
+      <nav className="tabs">
+        <button className={tab === 'keyboard' ? 'tab active' : 'tab'} onClick={() => setTab('keyboard')}><Music2 size={17}/> 鍵盤・音程</button>
+        <button className={tab === 'metronome' ? 'tab active' : 'tab'} onClick={() => setTab('metronome')}><Activity size={17}/> メトロノーム</button>
+        <button className={tab === 'tuner' ? 'tab active' : 'tab'} onClick={() => setTab('tuner')}><Mic size={17}/> チューナー</button>
+      <button className={tab === 'beat' ? 'tab active' : 'tab'} onClick={() => setTab('beat')}><Waves size={17}/> うなり</button>
+      </nav>
+
+      {tab === 'beat' ? <BeatPanel/> : tab === 'tuner' ? <TunerPanel a4={a4}/> : tab === 'keyboard' ? <section className="workspace">
+        <div className="panel settings-panel">
+          <div className="panel-heading"><div><span className="eyebrow">TUNING CONTROL</span><h2>音程設定</h2></div><Settings2 size={19}/></div>
+          <div className="control-block">
+            <label>音律</label>
+            <div className="segmented">
+              <button className={tuning === 'equal' ? 'selected' : ''} onClick={() => setTuning('equal')}>平均律</button>
+              <button className={tuning === 'just' ? 'selected' : ''} onClick={() => setTuning('just')}>純正律・簡易</button>
+            </div>
+            {tuning === 'just' && <p className="hint">主音に対する5-limit音程比を使う簡易方式です。調性に応じた音程テーブルは今後拡張します。</p>}
+          </div>
+          <div className="control-block">
+            <div className="label-row"><label>基準ピッチ A4</label><strong>{a4.toFixed(1)} Hz</strong></div>
+            <input aria-label="基準ピッチ" type="range" min="430" max="450.3" step="0.1" value={a4} onChange={e => setA4(Number(e.target.value))}/>
+            <div className="range-labels"><span>430.0 Hz</span><span>450.3 Hz</span></div>
+            <div className="quick-values">{[435, 438, 440, 442, 445].map(v => <button key={v} className={a4 === v ? 'chip active-chip' : 'chip'} onClick={() => setA4(v)}>{v}</button>)}</div>
+          </div>
+          <div className="control-block">
+            <div className="label-row"><label>移調</label><strong>{transpose > 0 ? '+' : ''}{transpose} 半音</strong></div>
+            <div className="stepper"><button aria-label="移調を下げる" onClick={() => setTranspose(v => Math.max(-12, v - 1))}><Minus size={16}/></button><span>{transpose === 0 ? 'C / 0' : `${transpose > 0 ? '+' : ''}${transpose}`}</span><button aria-label="移調を上げる" onClick={() => setTranspose(v => Math.min(12, v + 1))}><Plus size={16}/></button><button className="reset" onClick={() => setTranspose(0)}><RotateCcw size={14}/></button></div>
+          </div>
+          {tuning === 'just' && <div className="control-block"><label>純正律の主音</label><select value={tonic} onChange={e => setTonic(Number(e.target.value))}>{Array.from({length:12},(_,i)=><option key={i} value={60+i}>{noteName(60+i).replace(/[0-9]/g,'')}</option>)}</select></div>}
+          <div className="control-block volume-block"><div className="label-row"><label><Volume2 size={15}/> 音量</label><strong>{volume}%</strong></div><input type="range" min="0" max="100" value={volume} onChange={e => setVolume(Number(e.target.value))}/></div>
+        </div>
+
+        <div className="panel keyboard-panel">
+          <div className="panel-heading"><div><span className="eyebrow">VIRTUAL INSTRUMENT</span><h2>バーチャル鍵盤</h2></div><span className="key-range">C3 — C5</span></div>
+          <p className="keyboard-help">鍵盤をタップ／クリックして発音。押している間、音が鳴ります。</p>
+          <div className="keyboard-scroll"><div className="keyboard">
+            {keys.filter(m => !blackKey(m)).map(midi => {
+              const index = midi - START_MIDI
+              const whiteBefore = keys.slice(0, index).filter(m => !blackKey(m)).length
+              const left = whiteBefore * (100 / 15)
+              return <button key={midi} className="white-key" style={{ left: `${left}%` }} onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); playKey(midi) }} onPointerUp={() => stopKey(midi)} onPointerCancel={() => stopKey(midi)} onLostPointerCapture={() => stopKey(midi)}><span>{keyLabel(midi)}</span></button>
+            })}
+            {keys.filter(blackKey).map(midi => {
+              const index = midi - START_MIDI
+              const whiteBefore = keys.slice(0, index).filter(m => !blackKey(m)).length
+              const left = whiteBefore * (100 / 15) - 2.1
+              return <button key={midi} className="black-key" style={{ left: `${left}%` }} onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); playKey(midi) }} onPointerUp={() => stopKey(midi)} onPointerCancel={() => stopKey(midi)} onLostPointerCapture={() => stopKey(midi)} aria-label={noteName(midi)} />
+            })}
+          </div></div>
+          <div className="keyboard-footer"><span><i className="legend-white"/> 白鍵</span><span><i className="legend-black"/> 黒鍵</span><span className="octave-note">25鍵 · 2オクターブ</span></div>
+          <div className="note-readout"><div><span className="eyebrow">CURRENT CONFIGURATION</span><strong>{tuning === 'equal' ? '平均律' : '純正律（簡易5-limit）'} · A4 {a4.toFixed(1)} Hz</strong></div><span className="readout-icon"><AudioLines size={20}/></span></div>
+        </div>
+      </section> : <section className="metronome-layout">
+        <div className="panel metronome-panel">
+          <span className="eyebrow">TEMPO TRAINER</span><h2>メトロノーム</h2>
+          <div className="tempo-display"><strong>{bpm}</strong><span>BPM</span></div>
+          <input className="tempo-slider" aria-label="テンポ" type="range" min="32" max="280" value={bpm} onChange={e => setBpm(Number(e.target.value))}/>
+          <div className="tempo-controls"><button onClick={() => setBpm(v => Math.max(32,v-1))}><Minus size={18}/></button><button onClick={() => setBpm(v => Math.min(280,v+1))}><Plus size={18}/></button></div>
+          <div className="beat-setting"><label>拍子</label><select value={beats} onChange={e => setBeats(Number(e.target.value))}>{[2,3,4,5,6,7,8,9,12].map(n=><option key={n} value={n}>{n} 拍子</option>)}</select></div>
+          <button className={running ? 'start-button stop' : 'start-button'} onClick={() => void startMetronome()}>{running ? <><CircleStop size={20}/> 停止</> : <><Play size={20} fill="currentColor"/> スタート</>}</button>
+          <p className="hint center">画面を開いたままご使用ください。iOSでは消音モードや画面ロック時の挙動を実機で確認してください。</p>
+        </div>
+        <div className="panel beat-panel"><span className="eyebrow">BEAT INDICATOR</span><h2>拍カウント</h2><div className="beat-lights">{Array.from({length:beats},(_,i)=><div key={i} className={running && beat === i+1 ? 'beat-light lit' : 'beat-light'}><strong>{i+1}</strong><span>{i===0?'アクセント':'BEAT'}</span></div>)}</div><div className="beat-summary"><span>テンポ</span><strong>{bpm} BPM</strong><span>拍子</span><strong>{beats}/4</strong></div></div>
+      </section>}
+
+      <footer><span>HARMONY PRACTICE <b>0.1.0</b></span><span>音声処理はこの端末内で実行されます</span></footer>
+    </main>
+  )
+}
+
+export default App

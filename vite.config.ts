@@ -1,11 +1,9 @@
 import { defineConfig } from 'vite'
-
-const base = process.env.GITHUB_PAGES === 'true' ? '/harmony-director-web/' : '/'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
-  base,
+  base: '/',
   plugins: [
     react(),
     VitePWA({
@@ -21,8 +19,18 @@ export default defineConfig({
         orientation: 'landscape',
         start_url: './',
         icons: [
-          { src: './pwa-192.svg', sizes: '192x192', type: 'image/svg+xml', purpose: 'any' },
-          { src: './pwa-512.svg', sizes: '512x512', type: 'image/svg+xml', purpose: 'any' }
+          {
+            src: './pwa-192.svg',
+            sizes: '192x192',
+            type: 'image/svg+xml',
+            purpose: 'any'
+          },
+          {
+            src: './pwa-512.svg',
+            sizes: '512x512',
+            type: 'image/svg+xml',
+            purpose: 'any'
+          }
         ]
       },
       workbox: {

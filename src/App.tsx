@@ -8,13 +8,16 @@ const START_MIDI = 48
 const KEY_COUNT = 25
 
 
-function TunerPanel({ a4 }: { a4: number }) {
+function TunerPanel({ a4, inputLevel, setInputLevel }: { a4: number; inputLevel: number; setInputLevel: (value: number) => void }) {
   const [active, setActive] = useState(false)
   const [frequency, setFrequency] = useState<number | null>(null)
   const [clarity, setClarity] = useState(0)
   const [error, setError] = useState('')
   const streamRef = useRef<MediaStream | null>(null)
   const contextRef = useRef<AudioContext | null>(null)
+  const inputGainRef = useRef<GainNode | null>(null)
+  const inputLevelRef = useRef(inputLevel)
+  inputLevelRef.current = inputLevel
   const analyserRef = useRef<AnalyserNode | null>(null)
   const bufferRef = useRef<Float32Array | null>(null)
   const frameRef = useRef<number | null>(null)
@@ -26,6 +29,7 @@ function TunerPanel({ a4 }: { a4: number }) {
     streamRef.current = null
     if (contextRef.current && contextRef.current.state !== 'closed') void contextRef.current.close()
     contextRef.current = null
+    inputGainRef.current = null
     analyserRef.current = null
     bufferRef.current = null
     setActive(false); setFrequency(null); setClarity(0)
@@ -41,10 +45,14 @@ function TunerPanel({ a4 }: { a4: number }) {
       contextRef.current = context
       await context.resume()
       const source = context.createMediaStreamSource(stream)
+      const inputGain = context.createGain()
+      inputGain.gain.value = inputLevelRef.current / 100
       const analyser = context.createAnalyser()
       analyser.fftSize = 8192
       analyser.smoothingTimeConstant = 0
-      source.connect(analyser)
+      source.connect(inputGain)
+      inputGain.connect(analyser)
+      inputGainRef.current = inputGain
       analyserRef.current = analyser
       bufferRef.current = new Float32Array(analyser.fftSize)
       setActive(true)
@@ -67,6 +75,12 @@ function TunerPanel({ a4 }: { a4: number }) {
       stop()
     }
   }
+
+  useEffect(() => {
+    if (inputGainRef.current && contextRef.current) {
+      inputGainRef.current.gain.setTargetAtTime(inputLevel / 100, contextRef.current.currentTime, 0.015)
+    }
+  }, [inputLevel])
 
   useEffect(() => () => {
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current)
@@ -96,6 +110,12 @@ function TunerPanel({ a4 }: { a4: number }) {
     </div>
     <div className="panel tuner-info"><span className="eyebrow">SIGNAL MONITOR</span><h2>入力状態</h2>
       <div className="signal-status"><span className={active ? 'signal-dot on' : 'signal-dot'}/><strong>{active ? 'マイク入力中' : '停止中'}</strong></div>
+      <div className="control-block">
+        <div className="label-row"><label htmlFor="input-level">マイク入力感度</label><strong>{inputLevel}%</strong></div>
+        <input id="input-level" type="range" min="0" max="400" step="10" value={inputLevel} onChange={e => setInputLevel(Number(e.target.value))}/>
+        <div className="range-labels"><span>0%</span><span>400%</span></div>
+        <p className="hint">端末から受け取った音声を解析前に増減します。上げすぎると雑音も増えます。</p>
+      </div>
       <div className="signal-row"><span>検出周波数</span><strong>{frequency === null ? '---' : `${frequency.toFixed(2)} Hz`}</strong></div>
       <div className="signal-row"><span>検出確度</span><strong>{frequency === null ? '---' : `${Math.round(clarity * 100)}%`}</strong></div>
       <div className="signal-row"><span>基準ピッチ</span><strong>{a4.toFixed(1)} Hz</strong></div>
@@ -105,12 +125,16 @@ function TunerPanel({ a4 }: { a4: number }) {
   </section>
 }
 
-function BeatPanel() {
+function BeatPanel({ volume }: { volume: number }) {
   const [baseHz, setBaseHz] = useState(440)
   const [difference, setDifference] = useState(2)
   const [active, setActive] = useState(false)
   const [pulse, setPulse] = useState(0.5)
+  const [error, setError] = useState('')
   const contextRef = useRef<AudioContext | null>(null)
+  const masterRef = useRef<GainNode | null>(null)
+  const volumeRef = useRef(volume)
+  volumeRef.current = volume
   const oscillatorsRef = useRef<OscillatorNode[]>([])
   const frameRef = useRef<number | null>(null)
   const startedAtRef = useRef(0)
@@ -124,18 +148,21 @@ function BeatPanel() {
     oscillatorsRef.current = []
     if (contextRef.current && contextRef.current.state !== 'closed') void contextRef.current.close()
     contextRef.current = null
+    masterRef.current = null
     setActive(false)
     setPulse(0.5)
   }
 
   const start = async () => {
+    setError('')
     try {
       const ctx = new AudioContext()
       contextRef.current = ctx
       await ctx.resume()
       const master = ctx.createGain()
-      master.gain.value = 0.18
+      master.gain.value = 0.18 * volumeRef.current / 100
       master.connect(ctx.destination)
+      masterRef.current = master
       const oscillators = [baseHz, baseHz + difference].map(freq => {
         const osc = ctx.createOscillator()
         const gain = ctx.createGain()
@@ -154,8 +181,17 @@ function BeatPanel() {
         frameRef.current = requestAnimationFrame(animate)
       }
       frameRef.current = requestAnimationFrame(animate)
-    } catch { stop() }
+    } catch (e) {
+      setError(e instanceof Error ? `音声を開始できませんでした: ${e.message}` : '音声を開始できませんでした。')
+      stop()
+    }
   }
+
+  useEffect(() => {
+    if (masterRef.current && contextRef.current) {
+      masterRef.current.gain.setTargetAtTime(0.18 * volume / 100, contextRef.current.currentTime, 0.015)
+    }
+  }, [volume])
 
   useEffect(() => {
     if (!active || !contextRef.current) return
@@ -181,7 +217,8 @@ function BeatPanel() {
       </div>
       <div className="pulse-caption"><span>音量変化のイメージ</span><strong>{active ? (pulse > 0.85 ? '大きい' : pulse < 0.15 ? '小さい' : '変化中') : '停止中'}</strong></div>
       <button className={active ? 'start-button stop' : 'start-button'} onClick={() => active ? stop() : void start()}>{active ? '再生を停止' : '2つの音を再生'}</button>
-      <p className="hint center">音声はブラウザ内で生成します。音量は控えめに設定しています。</p>
+      {error && <p className="tuner-error">{error}</p>}
+      <p className="hint center">音声はブラウザ内で生成します。音量に注意して再生してください。</p>
     </div>
     <div className="panel beat-study-settings">
       <span className="eyebrow">TONE GENERATOR</span><h2>音の設定</h2>
@@ -209,7 +246,8 @@ function App() {
   const [a4, setA4] = useState(440)
   const [transpose, setTranspose] = useState(0)
   const [tonic, setTonic] = useState(60)
-  const [volume, setVolume] = useState(72)
+  const [volume, setVolume] = useState(100)
+  const [inputLevel, setInputLevel] = useState(100)
   const [bpm, setBpm] = useState(100)
   const [beats, setBeats] = useState(4)
   const [running, setRunning] = useState(false)
@@ -279,7 +317,14 @@ function App() {
       <button className={tab === 'beat' ? 'tab active' : 'tab'} onClick={() => setTab('beat')}><Waves size={17}/> うなり</button>
       </nav>
 
-      {tab === 'beat' ? <BeatPanel/> : tab === 'tuner' ? <TunerPanel a4={a4}/> : tab === 'keyboard' ? <section className="workspace">
+      <div className="panel output-volume">
+        <div className="label-row"><label htmlFor="output-volume"><Volume2 size={15}/> 再生音量</label><strong>{volume}%</strong></div>
+        <input id="output-volume" type="range" min="0" max="200" value={volume} onChange={e => setVolume(Number(e.target.value))}/>
+        <div className="range-labels"><span>0%</span><span>200%</span></div>
+        <p className="hint">鍵盤・メトロノーム・うなりに共通。端末本体の音量も調整してください。</p>
+      </div>
+
+      {tab === 'beat' ? <BeatPanel volume={volume}/> : tab === 'tuner' ? <TunerPanel a4={a4} inputLevel={inputLevel} setInputLevel={setInputLevel}/> : tab === 'keyboard' ? <section className="workspace">
         <div className="panel settings-panel">
           <div className="panel-heading"><div><span className="eyebrow">TUNING CONTROL</span><h2>音程設定</h2></div><Settings2 size={19}/></div>
           <div className="control-block">
@@ -301,7 +346,6 @@ function App() {
             <div className="stepper"><button aria-label="移調を下げる" onClick={() => setTranspose(v => Math.max(-12, v - 1))}><Minus size={16}/></button><span>{transpose === 0 ? 'C / 0' : `${transpose > 0 ? '+' : ''}${transpose}`}</span><button aria-label="移調を上げる" onClick={() => setTranspose(v => Math.min(12, v + 1))}><Plus size={16}/></button><button className="reset" onClick={() => setTranspose(0)}><RotateCcw size={14}/></button></div>
           </div>
           {tuning === 'just' && <div className="control-block"><label>純正律の主音</label><select value={tonic} onChange={e => setTonic(Number(e.target.value))}>{Array.from({length:12},(_,i)=><option key={i} value={60+i}>{noteName(60+i).replace(/[0-9]/g,'')}</option>)}</select></div>}
-          <div className="control-block volume-block"><div className="label-row"><label><Volume2 size={15}/> 音量</label><strong>{volume}%</strong></div><input type="range" min="0" max="100" value={volume} onChange={e => setVolume(Number(e.target.value))}/></div>
         </div>
 
         <div className="panel keyboard-panel">

@@ -1,20 +1,29 @@
 export class ToneEngine {
   private context: AudioContext | null = null
   private master: GainNode | null = null
+  private volume = 0.72
   private active = new Map<number, { oscillator: OscillatorNode; gain: GainNode }>()
 
   async ready() {
     if (!this.context) {
       this.context = new AudioContext()
       this.master = this.context.createGain()
-      this.master.gain.value = 0.72
-      this.master.connect(this.context.destination)
+      this.master.gain.value = this.volume
+      const compressor = this.context.createDynamicsCompressor()
+      compressor.threshold.value = -3
+      compressor.knee.value = 0
+      compressor.ratio.value = 20
+      compressor.attack.value = 0.003
+      compressor.release.value = 0.15
+      this.master.connect(compressor)
+      compressor.connect(this.context.destination)
     }
     if (this.context.state !== 'running') await this.context.resume()
     return this.context
   }
 
   setVolume(value: number) {
+    this.volume = value
     if (this.master && this.context) {
       this.master.gain.setTargetAtTime(value, this.context.currentTime, 0.015)
     }

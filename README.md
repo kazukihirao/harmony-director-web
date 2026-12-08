@@ -9,10 +9,10 @@
 - 5-limit比を使った簡易純正律（主音指定）
 - A4基準ピッチ 430.0～450.3 Hz
 - ±12半音の移調
-- 音量調整
+- 鍵盤・メトロノーム・うなりに共通の再生音量調整（0～200%）
 - 32～280 BPMのメトロノーム
 - 2～12拍子の拍カウント
-- クロマチック・チューナー（マイク入力、自己相関による単音周波数推定、セント表示）
+- クロマチック・チューナー（マイク入力感度調整、自己相関による単音周波数推定、セント表示）
 - うなり／ビート可視化（2つの正弦波を生成し、周波数差と音量変化を表示）
 - PWAマニフェストとService Workerによる基本オフライン対応
 
@@ -27,6 +27,8 @@ npm run dev
 ```
 表示されたURLをPCで開きます。同一LANのiPhone/iPadから試す場合、開発用HTTP接続ではマイク等の一部APIに制約があります。音声再生はまずPCで確認してください。PWAやマイク機能の実機確認はHTTPS環境で行ってください。
 
+各画面の「再生音量」でアプリ内の音量を調整できます。音が小さい場合は端末本体の音量も確認し、イヤホン使用時は小さい音量から調整してください。チューナーの「マイク入力感度」はブラウザ内で解析する音声のレベルを調整します。端末のマイク自体の感度は変更できず、感度を上げると雑音も増えます。
+
 ## ビルド
 ```bash
 npm run build
@@ -34,9 +36,14 @@ npm run preview
 ```
 生成物は `dist/` です。
 
+## テスト
+```bash
+npm test
+```
+
 ## 公開先ごとの設定
 
-このリポジトリは **Cloudflare Pages と GitHub Pages の両方**に対応します。同じソースを使いますが、Viteの公開パス（base）が異なるため、ビルド設定を分けています。
+Cloudflare Pagesのルート公開を標準とします。GitHub Pages向けの公開パスでもビルドできますが、GitHub Pagesへのデプロイ設定は含まれていません。
 
 ### Cloudflare Pages（独自ドメイン・ルート公開）
 
@@ -55,20 +62,14 @@ npm run preview
    | Root directory | `/` |
    | Environment variable | `NODE_VERSION` = `22` |
 
-6. **Save and Deploy** を実行します。以後、`main` への push ごとに自動デプロイされます。
+6. **Save and Deploy** を実行します。以後、Git連携と本番ブランチの自動デプロイが有効であれば、`main` への push ごとに自動デプロイされます。接続済みの場合は既存プロジェクトの設定を確認してください。
 7. 発行された `*.pages.dev` URLを開いて動作を確認します。
 
 Cloudflare Pagesではルート公開を使うため `GITHUB_PAGES` は設定しません。
 
-### GitHub Pages
+### GitHub Pages向けのビルド
 
-1. GitHubに **`harmony-director-web`** という名前のリポジトリを作成します。
-2. このフォルダー内のファイル一式を、リポジトリの **ルート直下** に配置して `main` ブランチへ push します。
-3. GitHubリポジトリの **Settings → Pages → Build and deployment → Source** を `GitHub Actions` にします。
-4. `main` へ push すると `.github/workflows/deploy.yml` がビルド・公開します。Actionsタブで実行結果を確認します。
-5. 公開URLは `https://<GitHubユーザー名>.github.io/harmony-director-web/` です。
-
-GitHub Pages用の `base` は `vite.config.ts` が `GITHUB_PAGES=true` のとき `/harmony-director-web/` に切り替えます。リポジトリ名を変更した場合は、このパスも変更してください。
+`GITHUB_PAGES=true` のとき、公開パスを `/harmony-director-web/` に切り替えます。リポジトリ名を変更した場合は、このパスも変更してください。`.github/workflows/deploy.yml` はビルド検証のみを行い、GitHub Pagesには公開しません。
 
 ### ローカルで公開前に確認
 

@@ -1,4 +1,4 @@
-# 公開手順（GitHub Pages / Cloudflare Pages）
+# 公開手順（Cloudflare Pages）
 
 ## 先に行うこと
 - GitHubで `harmony-director-web` リポジトリを作成
@@ -15,12 +15,10 @@
 - Root directory: `/`
 - Environment variable: `NODE_VERSION` = `22`
 - `GITHUB_PAGES` は設定しない
-- Save and Deploy
+- Save and Deploy。接続済みの場合は、既存プロジェクトのGit連携と本番ブランチの自動デプロイが有効であることを確認
+- 以後、`main` へのpushでCloudflare Pagesが自動的にビルド・公開
 
-## GitHub Pages
-- GitHubリポジトリ Settings → Pages → Source: `GitHub Actions`
-- `main` へ pushし、Actionsタブで `Build and deploy to GitHub Pages` の成功を確認
-- URL: `https://<GitHubユーザー名>.github.io/harmony-director-web/`
+GitHub ActionsのWorkflowはビルド検証のみを行います。Cloudflare PagesへのデプロイはCloudflare側のGit連携が実行します。
 
 ## Windows PowerShellからpushする例
 プロジェクトフォルダーで実行：
@@ -53,6 +51,5 @@ npm run preview
 
 ## 注意
 - ZIP内の `harmony-v020` フォルダーそのものではなく、**その中身**をGitHubリポジトリ直下に置きます。
-- GitHub Pagesのリポジトリ名は `harmony-director-web` 固定です。別名なら `vite.config.ts` の `base` を変更してください。
 - Cloudflare Pagesはルート公開の `/` を使うため `GITHUB_PAGES` を設定しません。
 - マイク入力はHTTPSとユーザー許可が必要です。画面ロック中の音声継続は保証されません。

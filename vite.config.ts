@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
-  base: '/harmony-director-web/',
+  base: process.env.GITHUB_PAGES === 'true' ? '/harmony-director-web/' : '/',
   plugins: [
     react(),
     VitePWA({

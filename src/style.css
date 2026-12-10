@@ -13,6 +13,16 @@ footer{display:flex;justify-content:space-between;color:#64788e;font:9px 'DM Mon
 @media(max-width:560px){.app-shell{padding:12px}.topbar{height:48px}.status{font-size:8px}.hero{padding:24px 0 20px}.hero-meta{padding-left:12px;min-width:90px}.hero-meta strong{font-size:19px}.hero h1{font-size:25px}.subtitle{font-size:10px}.settings-panel{display:block;padding:16px}.control-block{padding:13px 0}.keyboard-panel{padding:16px}.keyboard{margin-left:0}.tabs .tab{padding:11px 10px;font-size:11px}.metronome-panel,.beat-panel{padding:20px}.beat-lights{gap:6px}.beat-light strong{font-size:20px}footer{font-size:8px;gap:10px}footer span:last-child{text-align:right}}
 @media(orientation:landscape) and (max-height:650px){.app-shell{padding-top:10px}.hero{padding:15px 0}.keyboard{height:190px}.white-key{height:184px}.black-key{height:115px}.settings-panel,.keyboard-panel{padding:14px 18px}.control-block{padding:11px 0}.keyboard-help{margin:8px 0 12px}}
 
+/* Live spectrum analyzer */
+.tabs{overflow-x:auto;scrollbar-width:thin}.tab{flex-shrink:0;white-space:nowrap}
+.spectrum-layout{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(270px,.8fr);gap:18px;flex:1}
+.spectrum-main,.spectrum-info{padding:26px}
+.spectrum-chart{height:340px;overflow:hidden;border:1px solid #2b4054;border-radius:9px;background:#0d1927}
+.spectrum-chart canvas{display:block;width:100%;height:100%}
+.spectrum-axis{display:flex;justify-content:space-between;margin:9px 2px 18px;color:#8195a9;font:9px 'DM Mono',monospace}
+@media(max-width:850px){.spectrum-layout{grid-template-columns:1fr}}
+@media(max-width:560px){.spectrum-main,.spectrum-info{padding:18px}.spectrum-chart{height:280px}}
+
 /* Chromatic tuner */
 .tuner-layout{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(270px,.8fr);gap:18px;flex:1}
 .tuner-main,.tuner-info{padding:26px}

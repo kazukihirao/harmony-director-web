@@ -1,11 +1,185 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Activity, AudioLines, Mic, MicOff, Minus, Music2, Plus, RotateCcw, Settings2, Volume2, Waves, Play, CircleStop } from 'lucide-react'
+import { Activity, AudioLines, Mic, MicOff, Minus, Music2, Plus, RotateCcw, Settings2, Volume2, Waves, Play, CircleStop, ChartNoAxesColumnIncreasing } from 'lucide-react'
 import { detectPitch } from './tuner'
 import { equalTemperamentFrequency, justFrequency, noteName, toneEngine } from './audio'
 
 type Tuning = 'equal' | 'just'
 const START_MIDI = 48
 const KEY_COUNT = 25
+
+function SpectrumPanel() {
+  const [active, setActive] = useState(false)
+  const [error, setError] = useState('')
+  const [inputDb, setInputDb] = useState<number | null>(null)
+  const streamRef = useRef<MediaStream | null>(null)
+  const contextRef = useRef<AudioContext | null>(null)
+  const analyserRef = useRef<AnalyserNode | null>(null)
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const mountedRef = useRef(false)
+
+  const releaseAudio = () => {
+    streamRef.current?.getTracks().forEach(track => track.stop())
+    streamRef.current = null
+    analyserRef.current = null
+    if (contextRef.current && contextRef.current.state !== 'closed') void contextRef.current.close()
+    contextRef.current = null
+  }
+
+  const stop = () => {
+    releaseAudio()
+    setActive(false)
+    setInputDb(null)
+  }
+
+  const start = async () => {
+    setError('')
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('マイク入力を利用できません。HTTPS接続のSafariまたは対応ブラウザをご利用ください。')
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+      })
+      if (!mountedRef.current) {
+        stream.getTracks().forEach(track => track.stop())
+        return
+      }
+      streamRef.current = stream
+      const context = new AudioContext()
+      contextRef.current = context
+      await context.resume()
+      const analyser = context.createAnalyser()
+      analyser.fftSize = 4096
+      analyser.smoothingTimeConstant = 0.78
+      context.createMediaStreamSource(stream).connect(analyser)
+      analyserRef.current = analyser
+      setActive(true)
+    } catch (e) {
+      releaseAudio()
+      if (mountedRef.current) {
+        setError(e instanceof Error ? e.message : 'マイクを開始できませんでした。')
+        setActive(false)
+      }
+    }
+  }
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      releaseAudio()
+    }
+  }, [])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    const ctx = canvas?.getContext('2d')
+    if (!canvas || !ctx) return
+    let frame = 0
+    let frameCount = 0
+    let data: Uint8Array<ArrayBuffer> | null = null
+    const draw = () => {
+      const width = canvas.clientWidth
+      const height = canvas.clientHeight
+      const ratio = window.devicePixelRatio || 1
+      if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
+        canvas.width = Math.round(width * ratio)
+        canvas.height = Math.round(height * ratio)
+      }
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
+      ctx.clearRect(0, 0, width, height)
+      ctx.fillStyle = '#0d1927'
+      ctx.fillRect(0, 0, width, height)
+
+      const left = 42, right = width - 12, top = 14, bottom = height - 31
+      const plotWidth = right - left, plotHeight = bottom - top
+      const minHz = 30, maxHz = 16000
+      const xForHz = (hz: number) => left + Math.log(hz / minHz) / Math.log(maxHz / minHz) * plotWidth
+      const frequencies = [50, 100, 200, 500, 1000, 2000, 5000, 10000]
+      ctx.font = "9px 'DM Mono', monospace"
+      ctx.textAlign = 'center'
+      frequencies.forEach(hz => {
+        const x = xForHz(hz)
+        ctx.strokeStyle = '#24374a'
+        ctx.lineWidth = 1
+        ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke()
+        ctx.fillStyle = '#8295a9'
+        ctx.fillText(hz >= 1000 ? `${hz / 1000}k` : `${hz}`, x, height - 10)
+      })
+      for (let i = 1; i <= 4; i++) {
+        const y = top + plotHeight * i / 5
+        ctx.strokeStyle = '#1c2d3e'
+        ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke()
+      }
+
+      const analyser = analyserRef.current
+      if (analyser) {
+        if (!data || data.length !== analyser.frequencyBinCount) data = new Uint8Array(analyser.frequencyBinCount)
+        analyser.getByteFrequencyData(data)
+        const nyquist = (contextRef.current?.sampleRate ?? 48000) / 2
+        const count = 72
+        const gap = 2
+        const barWidth = Math.max(1, plotWidth / count - gap)
+        let peak = 0
+        for (let i = 0; i < count; i++) {
+          const low = minHz * Math.pow(maxHz / minHz, i / count)
+          const high = minHz * Math.pow(maxHz / minHz, (i + 1) / count)
+          const firstBin = Math.max(1, Math.floor(low / nyquist * data.length))
+          const lastBin = Math.min(data.length - 1, Math.ceil(Math.min(high, nyquist) / nyquist * data.length))
+          let value = 0
+          for (let bin = firstBin; bin <= lastBin; bin++) value = Math.max(value, data[bin])
+          peak = Math.max(peak, value)
+          const level = Math.max(0, (value - 20) / 235)
+          const barHeight = Math.max(2, level * plotHeight)
+          const x = left + i * plotWidth / count
+          const gradient = ctx.createLinearGradient(0, bottom - barHeight, 0, bottom)
+          gradient.addColorStop(0, '#9ef4df')
+          gradient.addColorStop(0.55, '#62d1c5')
+          gradient.addColorStop(1, '#308c91')
+          ctx.fillStyle = gradient
+          ctx.beginPath()
+          ctx.roundRect(x, bottom - barHeight, barWidth, barHeight, 2)
+          ctx.fill()
+        }
+        if (frameCount++ % 8 === 0 && mountedRef.current) {
+          setInputDb(peak === 0 ? null : Math.round((peak / 255) * 100))
+        }
+      } else {
+        ctx.fillStyle = '#72879c'
+        ctx.font = "12px 'Noto Sans JP', sans-serif"
+        ctx.textAlign = 'center'
+        ctx.fillText('マイクを開始すると周波数分布を表示します', left + plotWidth / 2, top + plotHeight / 2)
+      }
+      frame = requestAnimationFrame(draw)
+    }
+    frame = requestAnimationFrame(draw)
+    return () => cancelAnimationFrame(frame)
+  }, [])
+
+  return <section className="spectrum-layout">
+    <div className="panel spectrum-main">
+      <span className="eyebrow">LIVE FREQUENCY ANALYZER</span><h2>リアルタイム・スペクトラム</h2>
+      <p className="keyboard-help">マイクで集音した音の周波数成分をリアルタイムに表示します。</p>
+      <div className="spectrum-chart">
+        <canvas ref={canvasRef} role="img" aria-label="マイク入力の周波数スペクトラム。横軸は周波数、縦軸は音の強さです。" />
+      </div>
+      <div className="spectrum-axis"><span>低音</span><span>周波数 (Hz・対数表示)</span><span>高音</span></div>
+      <button className={active ? 'start-button stop' : 'start-button'} onClick={() => active ? stop() : void start()}>
+        {active ? <><MicOff size={19}/> マイク停止</> : <><Mic size={19}/> マイクを開始</>}
+      </button>
+      {error && <p className="tuner-error">{error}</p>}
+      <p className="hint center">音声は端末内で解析し、録音・送信しません。マイク利用には許可が必要です。</p>
+    </div>
+    <div className="panel spectrum-info">
+      <span className="eyebrow">INPUT MONITOR</span><h2>入力状態</h2>
+      <div className="signal-status"><span className={active ? 'signal-dot on' : 'signal-dot'}/><strong>{active ? 'マイク入力中' : '停止中'}</strong></div>
+      <div className="signal-row"><span>入力レベル</span><strong>{inputDb === null ? '---' : `${inputDb}%`}</strong></div>
+      <div className="signal-row"><span>解析方式</span><strong>FFT</strong></div>
+      <div className="signal-row"><span>周波数範囲</span><strong>30 Hz – 16 kHz</strong></div>
+      <div className="tuner-tip"><strong>グラフの見方</strong><p>横軸は周波数（対数表示）、縦軸はその周波数成分の強さです。音程の確認にはチューナー、複数の音や音色の観察にはこの画面をご利用ください。</p></div>
+    </div>
+  </section>
+}
 
 
 function TunerPanel({ a4, inputLevel, setInputLevel }: { a4: number; inputLevel: number; setInputLevel: (value: number) => void }) {
@@ -252,7 +426,7 @@ function App() {
   const [beats, setBeats] = useState(4)
   const [running, setRunning] = useState(false)
   const [beat, setBeat] = useState(0)
-  const [tab, setTab] = useState<'keyboard' | 'metronome' | 'tuner' | 'beat'>('keyboard')
+  const [tab, setTab] = useState<'keyboard' | 'metronome' | 'tuner' | 'spectrum' | 'beat'>('keyboard')
   const timer = useRef<number | null>(null)
   const currentBeat = useRef(0)
 
@@ -314,7 +488,8 @@ function App() {
         <button className={tab === 'keyboard' ? 'tab active' : 'tab'} onClick={() => setTab('keyboard')}><Music2 size={17}/> 鍵盤・音程</button>
         <button className={tab === 'metronome' ? 'tab active' : 'tab'} onClick={() => setTab('metronome')}><Activity size={17}/> メトロノーム</button>
         <button className={tab === 'tuner' ? 'tab active' : 'tab'} onClick={() => setTab('tuner')}><Mic size={17}/> チューナー</button>
-      <button className={tab === 'beat' ? 'tab active' : 'tab'} onClick={() => setTab('beat')}><Waves size={17}/> うなり</button>
+        <button className={tab === 'spectrum' ? 'tab active' : 'tab'} onClick={() => setTab('spectrum')}><ChartNoAxesColumnIncreasing size={17}/> スペクトラム</button>
+        <button className={tab === 'beat' ? 'tab active' : 'tab'} onClick={() => setTab('beat')}><Waves size={17}/> うなり</button>
       </nav>
 
       <div className="panel output-volume">
@@ -324,7 +499,7 @@ function App() {
         <p className="hint">鍵盤・メトロノーム・うなりに共通。端末本体の音量も調整してください。</p>
       </div>
 
-      {tab === 'beat' ? <BeatPanel volume={volume}/> : tab === 'tuner' ? <TunerPanel a4={a4} inputLevel={inputLevel} setInputLevel={setInputLevel}/> : tab === 'keyboard' ? <section className="workspace">
+      {tab === 'beat' ? <BeatPanel volume={volume}/> : tab === 'tuner' ? <TunerPanel a4={a4} inputLevel={inputLevel} setInputLevel={setInputLevel}/> : tab === 'spectrum' ? <SpectrumPanel/> : tab === 'keyboard' ? <section className="workspace">
         <div className="panel settings-panel">
           <div className="panel-heading"><div><span className="eyebrow">TUNING CONTROL</span><h2>音程設定</h2></div><Settings2 size={19}/></div>
           <div className="control-block">

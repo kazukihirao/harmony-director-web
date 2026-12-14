@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Activity, AudioLines, Mic, MicOff, Minus, Music2, Plus, RotateCcw, Settings2, Volume2, Waves, Play, CircleStop, ChartNoAxesColumnIncreasing } from 'lucide-react'
 import { detectPitch } from './tuner'
 import { equalTemperamentFrequency, justFrequency, noteName, toneEngine } from './audio'
+import { harmonicForBand, PEAK_HOLD_MS, updatePeakHold } from './spectrum'
 
 type Tuning = 'equal' | 'just'
 const START_MIDI = 48
@@ -11,16 +12,27 @@ function SpectrumPanel() {
   const [active, setActive] = useState(false)
   const [error, setError] = useState('')
   const [inputDb, setInputDb] = useState<number | null>(null)
+  const [peakHold, setPeakHold] = useState(false)
+  const [peakHoldSeconds, setPeakHoldSeconds] = useState(PEAK_HOLD_MS / 1000)
+  const [fundamental, setFundamental] = useState<number | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const contextRef = useRef<AudioContext | null>(null)
   const analyserRef = useRef<AnalyserNode | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const mountedRef = useRef(false)
+  const peakHoldRef = useRef(false)
+  const peakHoldSecondsRef = useRef(peakHoldSeconds)
+  const peaksRef = useRef(new Float32Array(72))
+  const peakTimesRef = useRef(new Float64Array(72))
+  const lastPeakTimeRef = useRef(0)
 
   const releaseAudio = () => {
     streamRef.current?.getTracks().forEach(track => track.stop())
     streamRef.current = null
     analyserRef.current = null
+    peaksRef.current.fill(0)
+    peakTimesRef.current.fill(0)
+    lastPeakTimeRef.current = 0
     if (contextRef.current && contextRef.current.state !== 'closed') void contextRef.current.close()
     contextRef.current = null
   }
@@ -29,6 +41,16 @@ function SpectrumPanel() {
     releaseAudio()
     setActive(false)
     setInputDb(null)
+    setFundamental(null)
+  }
+
+  const togglePeakHold = () => {
+    const enabled = !peakHoldRef.current
+    peakHoldRef.current = enabled
+    peaksRef.current.fill(0)
+    peakTimesRef.current.fill(0)
+    lastPeakTimeRef.current = 0
+    setPeakHold(enabled)
   }
 
   const start = async () => {
@@ -78,7 +100,11 @@ function SpectrumPanel() {
     let frame = 0
     let frameCount = 0
     let data: Uint8Array<ArrayBuffer> | null = null
-    const draw = () => {
+    let timeData: Float32Array<ArrayBuffer> | null = null
+    let estimatedFundamental: number | null = null
+    let lastPitchTime = -Infinity
+    const bands = new Uint8Array(72)
+    const draw = (now: number) => {
       const width = canvas.clientWidth
       const height = canvas.clientHeight
       const ratio = window.devicePixelRatio || 1
@@ -116,7 +142,15 @@ function SpectrumPanel() {
       if (analyser) {
         if (!data || data.length !== analyser.frequencyBinCount) data = new Uint8Array(analyser.frequencyBinCount)
         analyser.getByteFrequencyData(data)
-        const nyquist = (contextRef.current?.sampleRate ?? 48000) / 2
+        const sampleRate = contextRef.current!.sampleRate
+        const nyquist = sampleRate / 2
+        if (now - lastPitchTime >= 100) {
+          if (!timeData || timeData.length !== analyser.fftSize) timeData = new Float32Array(analyser.fftSize)
+          analyser.getFloatTimeDomainData(timeData)
+          estimatedFundamental = detectPitch(timeData, sampleRate)?.frequency ?? null
+          setFundamental(estimatedFundamental)
+          lastPitchTime = now
+        }
         const count = 72
         const gap = 2
         const barWidth = Math.max(1, plotWidth / count - gap)
@@ -128,23 +162,46 @@ function SpectrumPanel() {
           const lastBin = Math.min(data.length - 1, Math.ceil(Math.min(high, nyquist) / nyquist * data.length))
           let value = 0
           for (let bin = firstBin; bin <= lastBin; bin++) value = Math.max(value, data[bin])
+          bands[i] = value
           peak = Math.max(peak, value)
           const level = Math.max(0, (value - 20) / 235)
           const barHeight = Math.max(2, level * plotHeight)
           const x = left + i * plotWidth / count
           const gradient = ctx.createLinearGradient(0, bottom - barHeight, 0, bottom)
-          gradient.addColorStop(0, '#9ef4df')
-          gradient.addColorStop(0.55, '#62d1c5')
-          gradient.addColorStop(1, '#308c91')
+          const harmonic = harmonicForBand(low, high, estimatedFundamental)
+          if (harmonic === 1) {
+            gradient.addColorStop(0, '#ffdc92')
+            gradient.addColorStop(1, '#c87d32')
+          } else if (harmonic !== null) {
+            gradient.addColorStop(0, '#e3b9ff')
+            gradient.addColorStop(1, '#8e56c5')
+          } else {
+            gradient.addColorStop(0, '#9ef4df')
+            gradient.addColorStop(1, '#308c91')
+          }
           ctx.fillStyle = gradient
           ctx.beginPath()
           ctx.roundRect(x, bottom - barHeight, barWidth, barHeight, 2)
           ctx.fill()
         }
+        if (peakHoldRef.current) {
+          const previousTime = lastPeakTimeRef.current || now
+          updatePeakHold(peaksRef.current, peakTimesRef.current, bands, now, previousTime, peakHoldSecondsRef.current * 1000)
+          lastPeakTimeRef.current = now
+          ctx.fillStyle = '#ff728c'
+          for (let i = 0; i < count; i++) {
+            if (peaksRef.current[i] <= 20) continue
+            const level = (peaksRef.current[i] - 20) / 235
+            const x = left + i * plotWidth / count
+            ctx.fillRect(x, bottom - level * plotHeight - 2, barWidth, 3)
+          }
+        }
         if (frameCount++ % 8 === 0 && mountedRef.current) {
           setInputDb(peak === 0 ? null : Math.round((peak / 255) * 100))
         }
       } else {
+        estimatedFundamental = null
+        lastPitchTime = -Infinity
         ctx.fillStyle = '#72879c'
         ctx.font = "12px 'Noto Sans JP', sans-serif"
         ctx.textAlign = 'center'
@@ -161,9 +218,15 @@ function SpectrumPanel() {
       <span className="eyebrow">LIVE FREQUENCY ANALYZER</span><h2>リアルタイム・スペクトラム</h2>
       <p className="keyboard-help">マイクで集音した音の周波数成分をリアルタイムに表示します。</p>
       <div className="spectrum-chart">
-        <canvas ref={canvasRef} role="img" aria-label="マイク入力の周波数スペクトラム。横軸は周波数、縦軸は音の強さです。" />
+        <canvas ref={canvasRef} role="img" aria-label="マイク入力の周波数スペクトラム。横軸は周波数、縦軸は音の強さです。基音は黄色、倍音の位置は紫色、ピークホールドはピンク色です。" />
       </div>
       <div className="spectrum-axis"><span>低音</span><span>周波数 (Hz・対数表示)</span><span>高音</span></div>
+      <div className="spectrum-legend" aria-label="グラフの凡例">
+        <span><i className="legend-spectrum"/>入力</span>
+        <span><i className="legend-fundamental"/>基音</span>
+        <span><i className="legend-harmonic"/>倍音の位置</span>
+        <span><i className="legend-peak"/>ピークホールド</span>
+      </div>
       <button className={active ? 'start-button stop' : 'start-button'} onClick={() => active ? stop() : void start()}>
         {active ? <><MicOff size={19}/> マイク停止</> : <><Mic size={19}/> マイクを開始</>}
       </button>
@@ -176,7 +239,21 @@ function SpectrumPanel() {
       <div className="signal-row"><span>入力レベル</span><strong>{inputDb === null ? '---' : `${inputDb}%`}</strong></div>
       <div className="signal-row"><span>解析方式</span><strong>FFT</strong></div>
       <div className="signal-row"><span>周波数範囲</span><strong>30 Hz – 16 kHz</strong></div>
-      <div className="tuner-tip"><strong>グラフの見方</strong><p>横軸は周波数（対数表示）、縦軸はその周波数成分の強さです。音程の確認にはチューナー、複数の音や音色の観察にはこの画面をご利用ください。</p></div>
+      <div className="signal-row"><span>推定基音</span><strong>{fundamental === null ? '---' : `${fundamental.toFixed(1)} Hz`}</strong></div>
+      <div className="control-block">
+        <div className="label-row"><label htmlFor="spectrum-peak-hold">ピークホールド</label><strong>{peakHold ? 'ON' : 'OFF'}</strong></div>
+        <input id="spectrum-peak-hold" type="checkbox" checked={peakHold} onChange={togglePeakHold}/>
+        <div className="label-row spectrum-hold-time"><label htmlFor="spectrum-hold-time">保持時間</label></div>
+        <select id="spectrum-hold-time" value={peakHoldSeconds} onChange={e => {
+          const seconds = Number(e.target.value)
+          peakHoldSecondsRef.current = seconds
+          setPeakHoldSeconds(seconds)
+        }}>
+          {[3, 5, 10, 15, 20, 25, 30].map(seconds => <option key={seconds} value={seconds}>{seconds}秒</option>)}
+        </select>
+        <p className="hint">各周波数帯のピークを{peakHoldSeconds}秒保持した後、徐々に減衰します。オフまたはマイク停止で消去します。</p>
+      </div>
+      <div className="tuner-tip"><strong>グラフの見方</strong><p>横軸は周波数（対数表示）、縦軸はその周波数成分の強さです。基音は単音から推定し、倍音はその整数倍の位置を示します。和音や雑音では正しく推定できない場合があります。</p></div>
     </div>
   </section>
 }

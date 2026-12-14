@@ -20,6 +20,12 @@ footer{display:flex;justify-content:space-between;color:#64788e;font:9px 'DM Mon
 .spectrum-chart{height:340px;overflow:hidden;border:1px solid #2b4054;border-radius:9px;background:#0d1927}
 .spectrum-chart canvas{display:block;width:100%;height:100%}
 .spectrum-axis{display:flex;justify-content:space-between;margin:9px 2px 18px;color:#8195a9;font:9px 'DM Mono',monospace}
+.spectrum-legend{display:flex;flex-wrap:wrap;gap:8px 16px;margin:0 2px 18px;color:#aab8c7;font-size:10px}
+.spectrum-legend span{display:flex;align-items:center;gap:6px}
+.spectrum-legend i{width:10px;height:10px;border-radius:2px}
+.legend-spectrum{background:#62d1c5}.legend-fundamental{background:#ffcf77}.legend-harmonic{background:#c990ed}.legend-peak{background:#ff728c}
+.spectrum-info input[type=checkbox]{width:18px;height:18px;accent-color:#6bd0c9}
+.spectrum-info .spectrum-hold-time{margin:16px 0 0}
 @media(max-width:850px){.spectrum-layout{grid-template-columns:1fr}}
 @media(max-width:560px){.spectrum-main,.spectrum-info{padding:18px}.spectrum-chart{height:280px}}
 

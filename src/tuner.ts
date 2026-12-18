@@ -1,6 +1,10 @@
 export type PitchResult = { frequency: number; clarity: number }
 
-/** Autocorrelation-based monophonic pitch detector. */
+/**
+ * 自己相関を使う単音向けのピッチ検出器です。
+ * 入力を2サンプルごとに間引き、認識負荷を抑えながら55〜1200Hzを探索します。
+ * silence（十分な振幅なし）や、局所的な相関ピークを求められない場合はnullを返します。
+ */
 export function detectPitch(input: Float32Array, sampleRate: number): PitchResult | null {
   // Decimate by two to keep the analysis lightweight on mobile Safari.
   const size = Math.floor(input.length / 2)

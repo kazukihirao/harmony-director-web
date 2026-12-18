@@ -8,6 +8,7 @@ type Tuning = 'equal' | 'just'
 const START_MIDI = 48
 const KEY_COUNT = 25
 
+/** マイクのスペクトラム、推定基音、ピークホールドを描画するパネル。 */
 function SpectrumPanel() {
   const [active, setActive] = useState(false)
   const [error, setError] = useState('')
@@ -120,6 +121,8 @@ function SpectrumPanel() {
       const left = 42, right = width - 12, top = 14, bottom = height - 31
       const plotWidth = right - left, plotHeight = bottom - top
       const minHz = 30, maxHz = 16000
+
+      // 横軸は周波数比を等間隔にする対数スケールで描画します。
       const xForHz = (hz: number) => left + Math.log(hz / minHz) / Math.log(maxHz / minHz) * plotWidth
       const frequencies = [50, 100, 200, 500, 1000, 2000, 5000, 10000]
       ctx.font = "9px 'DM Mono', monospace"
@@ -145,6 +148,7 @@ function SpectrumPanel() {
         const sampleRate = contextRef.current!.sampleRate
         const nyquist = sampleRate / 2
         if (now - lastPitchTime >= 100) {
+          // 基音推定は約10Hzで更新し、毎フレームの解析負荷を抑えます。
           if (!timeData || timeData.length !== analyser.fftSize) timeData = new Float32Array(analyser.fftSize)
           analyser.getFloatTimeDomainData(timeData)
           estimatedFundamental = detectPitch(timeData, sampleRate)?.frequency ?? null
@@ -156,6 +160,7 @@ function SpectrumPanel() {
         const barWidth = Math.max(1, plotWidth / count - gap)
         let peak = 0
         for (let i = 0; i < count; i++) {
+          // 30Hzから16kHzまでの帯域を対数幅で72分割し、各帯域の最大振幅を取得します。
           const low = minHz * Math.pow(maxHz / minHz, i / count)
           const high = minHz * Math.pow(maxHz / minHz, (i + 1) / count)
           const firstBin = Math.max(1, Math.floor(low / nyquist * data.length))
@@ -168,6 +173,7 @@ function SpectrumPanel() {
           const barHeight = Math.max(2, level * plotHeight)
           const x = left + i * plotWidth / count
           const gradient = ctx.createLinearGradient(0, bottom - barHeight, 0, bottom)
+          // 基音帯は黄色、倍音帯は紫、それ以外は入力スペクトラム色で表示します。
           const harmonic = harmonicForBand(low, high, estimatedFundamental)
           if (harmonic === 1) {
             gradient.addColorStop(0, '#ffdc92')
@@ -258,7 +264,7 @@ function SpectrumPanel() {
   </section>
 }
 
-
+/** 単音入力を検出し、基準ピッチとのずれをcent単位で表示するチューナーパネル。 */
 function TunerPanel({ a4, inputLevel, setInputLevel }: { a4: number; inputLevel: number; setInputLevel: (value: number) => void }) {
   const [active, setActive] = useState(false)
   const [frequency, setFrequency] = useState<number | null>(null)
@@ -376,6 +382,7 @@ function TunerPanel({ a4, inputLevel, setInputLevel }: { a4: number; inputLevel:
   </section>
 }
 
+/** 周波数差からうなりの周期を再現し、音量変化を視覚化するパネル。 */
 function BeatPanel({ volume }: { volume: number }) {
   const [baseHz, setBaseHz] = useState(440)
   const [difference, setDifference] = useState(2)
@@ -428,6 +435,7 @@ function BeatPanel({ volume }: { volume: number }) {
       setActive(true)
       const animate = (now: number) => {
         const elapsed = (now - startedAtRef.current) / 1000
+        // 2音の周波数差（Hz）が理論上のうなり回数/秒に相当します。
         setPulse(Math.abs(Math.cos(Math.PI * differenceRef.current * elapsed)))
         frameRef.current = requestAnimationFrame(animate)
       }
@@ -492,6 +500,7 @@ function BeatPanel({ volume }: { volume: number }) {
   </section>
 }
 
+/** アプリ全体のタブ切替、音律設定、鍵盤、メトロノームを統括します。 */
 function App() {
   const [tuning, setTuning] = useState<Tuning>('equal')
   const [a4, setA4] = useState(440)

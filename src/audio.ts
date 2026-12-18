@@ -1,9 +1,11 @@
+/** 鍵盤、メトロノーム、うなり表示で共有するWeb Audio APIベースの音声エンジン。 */
 export class ToneEngine {
   private context: AudioContext | null = null
   private master: GainNode | null = null
   private volume = 0.72
   private active = new Map<number, { oscillator: OscillatorNode; gain: GainNode }>()
 
+  /** 初回利用時にAudioContextとマスターゲイン、コンプレッサーを生成します。 */
   async ready() {
     if (!this.context) {
       this.context = new AudioContext()
@@ -22,6 +24,7 @@ export class ToneEngine {
     return this.context
   }
 
+  /** 全ての音声出力へ共通するマスター音量を滑らかに変更します。 */
   setVolume(value: number) {
     this.volume = value
     if (this.master && this.context) {
@@ -29,6 +32,7 @@ export class ToneEngine {
     }
   }
 
+  /** 指定した鍵盤IDと周波数で正弦波を開始し、短いアタックで発音します。 */
   async start(id: number, frequency: number) {
     const ctx = await this.ready()
     this.stop(id)
@@ -44,6 +48,7 @@ export class ToneEngine {
     this.active.set(id, { oscillator, gain })
   }
 
+  /** 指定した鍵盤IDの音をリリースし、短いフェードアウト後に停止します。 */
   stop(id: number) {
     const item = this.active.get(id)
     if (!item || !this.context) return
@@ -54,6 +59,7 @@ export class ToneEngine {
     this.active.delete(id)
   }
 
+  /** メトロノーム用の短いクリック音を生成します。 */
   async click(accent = false) {
     const ctx = await this.ready()
     const oscillator = ctx.createOscillator()
@@ -72,6 +78,7 @@ export class ToneEngine {
 
 export const toneEngine = new ToneEngine()
 
+/** MIDI番号と基準ピッチから平均律の周波数を計算します。 */
 export function equalTemperamentFrequency(midi: number, a4: number) {
   return a4 * Math.pow(2, (midi - 69) / 12)
 }
@@ -83,12 +90,14 @@ const JUST_RATIOS: Record<number, number> = {
   6: 45 / 32, 7: 3 / 2, 8: 8 / 5, 9: 5 / 3, 10: 9 / 5, 11: 15 / 8
 }
 
+/** 主音を基準に純正律の簡易比を適用し、オクターブを考慮した周波数を計算します。 */
 export function justFrequency(midi: number, a4: number, tonicMidi: number) {
   const semitones = ((midi - tonicMidi) % 12 + 12) % 12
   const octave = Math.floor((midi - tonicMidi) / 12)
   return a4 * Math.pow(2, (tonicMidi - 69) / 12) * JUST_RATIOS[semitones] * Math.pow(2, octave)
 }
 
+/** MIDI番号を日本語の音名とオクターブ番号へ変換します。 */
 export function noteName(midi: number) {
   const names = ['ド', 'ド♯', 'レ', 'ミ♭', 'ミ', 'ファ', 'ファ♯', 'ソ', 'ソ♯', 'ラ', 'シ♭', 'シ']
   return `${names[((midi % 12) + 12) % 12]}${Math.floor(midi / 12) - 1}`
